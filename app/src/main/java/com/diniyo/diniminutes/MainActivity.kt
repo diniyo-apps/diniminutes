@@ -891,6 +891,16 @@ fun SettingsScreen(go: (String) -> Unit) {
     var minutesModel by remember { mutableStateOf(prefs.minutesModel) }
     var vocab by remember { mutableStateOf(prefs.vocabulary) }
     val theme by ThemeState.mode.collectAsState()
+    val versionText = remember {
+        try {
+            val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+            @Suppress("DEPRECATION")
+            val code = info.versionCode
+            "Version ${info.versionName} (build $code)"
+        } catch (e: Exception) {
+            "Version unknown"
+        }
+    }
 
     Scaffold(
         containerColor = cs.background,
@@ -976,6 +986,28 @@ fun SettingsScreen(go: (String) -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = cs.onSurfaceVariant,
             )
+
+            AppCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SectionTitle("About")
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(
+                            Modifier.size(44.dp).clip(CircleShape).background(cs.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) { MicGlyph(Modifier.size(22.dp), cs.onPrimaryContainer) }
+                        Column {
+                            Text("DiniMinutes", style = MaterialTheme.typography.titleMedium)
+                            Text(versionText, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        }
+                    }
+                    Text(
+                        "\u00A9 2026 Sajan Rajaratne, trading as Diniyo Apps. All rights reserved.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
         }
     }
 }
