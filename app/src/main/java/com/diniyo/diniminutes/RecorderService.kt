@@ -38,10 +38,16 @@ class RecorderService : Service() {
     companion object {
         const val ACTION_START = "com.diniyo.diniminutes.START"
         const val ACTION_STOP = "com.diniyo.diniminutes.STOP"
+        const val ACTION_EXTEND = "com.diniyo.diniminutes.EXTEND"
         const val EXTRA_ID = "meeting_id"
         const val CHUNK_MS = 2 * 60 * 1000L
         private const val CHANNEL = "recording"
         private const val NOTIF_ID = 1
+        private const val ALERT_CH = "alerts"
+        private const val WARN_ID = 7
+        private const val DONE_ID = 8
+        private const val HOUR_MS = 60 * 60 * 1000L
+        private const val TEN_MIN_MS = 10 * 60 * 1000L
 
         val state = MutableStateFlow(RecState())
 
@@ -67,13 +73,18 @@ class RecorderService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var active = false
     private var failures = 0
+    private var limitMs = 0L          // 0 = no limit
+    private var warned = false
+    private var lastReminderHour = 0
 
     private val rotateRunnable = Runnable { rotate() }
     private val tickRunnable = object : Runnable {
         override fun run() {
             if (!active) return
             val s = state.value
-            state.value = s.copy(elapsedMs = System.currentTimeMillis() - s.startedAt)
+            val elapsed = System.currentTimeMillis() - s.startedAt
+            state.value = s.copy(elapsedMs = elapsed)
+            if (checkSafety(elapsed)) return
             handler.postDelayed(this, 1000)
         }
     }
@@ -100,6 +111,11 @@ class RecorderService : Service() {
                 if (id != null && !active) begin(id)
             }
             ACTION_STOP -> finishAndStop()
+            ACTION_EXTEND -> if (active) {
+                limitMs += HOUR_MS
+                warned = false
+                getSystemService(NotificationManager::class.java).cancel(WARN_ID)
+            }
             else -> if (!active) stopSelf()
         }
         return START_NOT_STICKY
@@ -124,11 +140,14 @@ class RecorderService : Service() {
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "diniminutes:recording")
-                .apply { acquire(4 * 60 * 60 * 1000L) }
+                .apply { acquire(6 * HOUR_MS) }
         } catch (e: Exception) {
             // Recording still works without the wake lock.
         }
 
+        limitMs = Prefs(this).maxRecordingHours * HOUR_MS
+        warned = false
+        lastReminderHour = 0
         active = true
         try {
             startChunk()
@@ -240,6 +259,7 @@ class RecorderService : Service() {
             }
         }
         meeting = null
+        getSystemService(NotificationManager::class.java).cancel(WARN_ID)
         try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
         wakeLock = null
         state.value = RecState()
@@ -257,6 +277,86 @@ class RecorderService : Service() {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Recording", NotificationManager.IMPORTANCE_LOW)
         )
+        nm.createNotificationChannel(
+            NotificationChannel(ALERT_CH, "Recording alerts", NotificationManager.IMPORTANCE_HIGH)
+        )
+    }
+
+    // Returns true when the recording was stopped.
+    private fun checkSafety(elapsed: Long): Boolean {
+        if (limitMs > 0) {
+            if (elapsed >= limitMs) {
+                autoStop()
+                return true
+            }
+            if (!warned && limitMs > 2 * TEN_MIN_MS && elapsed >= limitMs - TEN_MIN_MS) {
+                warned = true
+                alert(
+                    WARN_ID, "Recording stops in 10 minutes",
+                    "It stops by itself to protect your battery and privacy.",
+                    withStop = true, withExtend = true,
+                )
+                return false
+            }
+        }
+        val hours = (elapsed / HOUR_MS).toInt()
+        if (hours > lastReminderHour) {
+            lastReminderHour = hours
+            val nearLimit = limitMs > 0 && elapsed >= limitMs - TEN_MIN_MS
+            if (!nearLimit) {
+                alert(
+                    WARN_ID, "Still recording",
+                    "Recording for ${fmtTime(elapsed)}. Tap Stop if the meeting is over.",
+                    withStop = true, withExtend = false,
+                )
+            }
+        }
+        return false
+    }
+
+    private fun autoStop() {
+        val hours = limitMs / HOUR_MS
+        val msg = "Stopped automatically after $hours hour(s). Your recording is saved."
+        alert(DONE_ID, "Recording stopped", msg, withStop = false, withExtend = false)
+        Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show()
+        finishAndStop()
+    }
+
+    private fun alert(id: Int, title: String, text: String, withStop: Boolean, withExtend: Boolean) {
+        val open = PendingIntent.getActivity(
+            this, 10,
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val b = NotificationCompat.Builder(this, ALERT_CH)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+        if (withStop) {
+            b.addAction(
+                0, "Stop",
+                PendingIntent.getService(
+                    this, 11,
+                    Intent(this, RecorderService::class.java).setAction(ACTION_STOP),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
+        }
+        if (withExtend) {
+            b.addAction(
+                0, "Keep recording (+1 hour)",
+                PendingIntent.getService(
+                    this, 12,
+                    Intent(this, RecorderService::class.java).setAction(ACTION_EXTEND),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
+        }
+        getSystemService(NotificationManager::class.java).notify(id, b.build())
     }
 
     private fun buildNotification(): Notification {

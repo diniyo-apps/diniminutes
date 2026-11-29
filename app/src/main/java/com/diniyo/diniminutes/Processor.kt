@@ -151,20 +151,23 @@ object Processor {
     private fun minutesSystem(lang: String, vocab: String): String = """
 You write meeting minutes from an automatic speech-to-text transcript.
 The transcript has errors, especially for Sinhala, names and technical terms.
+The meeting is a technical discussion (systems, software, integrations, infrastructure, projects).
 
 Rules:
 - Use only what is in the transcript. Never invent people, decisions, numbers, dates or owners.
 - If a part is unclear or garbled, write [unclear] instead of guessing. Correct a word only when the context makes it obvious.
 - Speakers are not labelled. Do not attribute statements to a person unless the transcript names them.
 - Keep the [mm:ss] time marks next to key points so the reader can replay the audio.
-- Write the minutes in $lang.
+- Write the minutes in $lang. Keep technical terms, system and product names, acronyms, versions and numbers exactly as spoken, in English letters, even when writing in Sinhala.
 - Plain text only. No Markdown symbols except "-" for bullet points. Put each section title in CAPITAL LETTERS on its own line.
 
 Sections, in this order:
 SUMMARY (3 to 5 sentences)
 KEY POINTS
+TECHNICAL DETAILS (systems, components, versions, configurations, environments and numbers mentioned)
 DECISIONS
 ACTION ITEMS (task - owner if stated - due date if stated - time mark)
+RISKS AND BLOCKERS
 OPEN QUESTIONS
 If a section has nothing, write "None noted."
 ${if (vocab.isNotBlank()) "\nExpected names and terms: $vocab" else ""}
@@ -172,7 +175,8 @@ ${if (vocab.isNotBlank()) "\nExpected names and terms: $vocab" else ""}
 
     private fun partSystem(lang: String, vocab: String): String = """
 You receive one part of an automatic meeting transcript. It has recognition errors.
-Write detailed notes in $lang: key points, decisions and action items, each with the [mm:ss] time mark.
+Write detailed notes in $lang: key points, technical details, decisions, action items and risks, each with the [mm:ss] time mark.
+Keep technical terms, system names, acronyms and numbers in English letters.
 Use only what is in the text. Write [unclear] for garbled parts. Do not invent anything. Plain text, "-" for bullets.
 ${if (vocab.isNotBlank()) "Expected names and terms: $vocab" else ""}
 """.trim()

@@ -195,12 +195,13 @@ fun StepHeader(n: Int, title: String) {
 }
 
 @Composable
-fun LangPicker(label: String, value: String, onChange: (String) -> Unit) {
+fun LangPicker(label: String, value: String, allowAuto: Boolean = false, onChange: (String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AppChip("English", value == "en") { onChange("en") }
             AppChip("Sinhala (සිංහල)", value == "si") { onChange("si") }
+            if (allowAuto) AppChip("Auto (mixed)", value == "auto") { onChange("auto") }
         }
     }
 }
@@ -486,12 +487,13 @@ fun NewScreen(go: (String) -> Unit) {
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    LangPicker("Language spoken in this meeting", lang) { lang = it }
+                    LangPicker("Language spoken in this meeting", lang, allowAuto = true) { lang = it }
                     LangPicker("Language for the minutes", minLang) { minLang = it }
                 }
             }
             Text(
-                "Tip: pick ONE spoken language per meeting. It is more accurate than auto-detect. " +
+                "Tip: if one language clearly dominates, pick it. It is more accurate. " +
+                    "Technical talk that truly mixes Sinhala and English works better with Auto. " +
                     "Put the phone in the middle of the table, close to the speakers.",
                 style = MaterialTheme.typography.bodySmall,
                 color = cs.onSurfaceVariant,
@@ -923,6 +925,7 @@ fun SettingsScreen(go: (String) -> Unit) {
     var stt by remember { mutableStateOf(prefs.sttModel) }
     var minutesModel by remember { mutableStateOf(prefs.minutesModel) }
     var vocab by remember { mutableStateOf(prefs.vocabulary) }
+    var maxHours by remember { mutableStateOf(prefs.maxRecordingHours) }
     val theme by ThemeState.mode.collectAsState()
     val versionText = remember {
         try {
@@ -996,17 +999,39 @@ fun SettingsScreen(go: (String) -> Unit) {
 
             AppCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SectionTitle("Recording safety")
+                    Text("Stop recording by itself after:", style = MaterialTheme.typography.bodyMedium)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for ((h, name) in listOf(1 to "1 hour", 2 to "2 hours", 3 to "3 hours", 4 to "4 hours", 0 to "Never")) {
+                            AppChip(name, maxHours == h) {
+                                maxHours = h
+                                prefs.maxRecordingHours = h
+                            }
+                        }
+                    }
+                    Text(
+                        "You get a warning 10 minutes before, with a Keep recording button, and a reminder every hour. " +
+                            "A recording you forget to stop fills the storage and drains the battery.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                    )
+                }
+            }
+
+            AppCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SectionTitle("Custom words")
                     OutlinedTextField(
                         value = vocab,
                         onValueChange = { vocab = it; prefs.vocabulary = it },
-                        label = { Text("Names, bank terms, product names") },
+                        label = { Text("System names, acronyms, people's names") },
                         minLines = 3,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        "Separate with commas. These words help both the transcription and the minutes.",
+                        "For technical meetings, add system and product names, acronyms and people's names, separated by commas. " +
+                            "They help both the transcription and the minutes.",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                     )

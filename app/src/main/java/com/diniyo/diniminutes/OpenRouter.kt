@@ -38,7 +38,8 @@ object OpenRouter {
         val body = JSONObject()
             .put("model", model)
             .put("input_audio", audio)
-            .put("language", language)
+        // "auto" = mixed languages: let the model detect the language itself.
+        if (language != "auto") body.put("language", language)
         if (prompt.isNotBlank()) body.put("prompt", prompt)
         val json = post("$BASE/audio/transcriptions", key, body)
         ApiResult(json.optString("text"), costOf(json))

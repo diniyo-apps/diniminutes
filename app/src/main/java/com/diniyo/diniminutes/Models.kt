@@ -210,6 +210,11 @@ class Prefs(ctx: Context) {
         get() = get("vocabulary", "")
         set(v) = put("vocabulary", v)
 
+    // Recording stops by itself after this many hours (0 = never)
+    var maxRecordingHours: Int
+        get() = sp.getInt("maxRecordingHours", 3)
+        set(v) = sp.edit().putInt("maxRecordingHours", v).apply()
+
     // "dark" (default), "light" or "system"
     var theme: String
         get() = get("theme", "dark")
@@ -250,7 +255,11 @@ fun fmtTime(ms: Long): String {
 fun fmtDate(ms: Long): String =
     SimpleDateFormat("d MMM yyyy, h:mm a", Locale.getDefault()).format(Date(ms))
 
-fun langName(code: String): String = if (code == "si") "Sinhala" else "English"
+fun langName(code: String): String = when (code) {
+    "si" -> "Sinhala"
+    "auto" -> "Auto (mixed)"
+    else -> "English"
+}
 
 fun shortModel(slug: String): String = slug.substringAfter("/")
 
