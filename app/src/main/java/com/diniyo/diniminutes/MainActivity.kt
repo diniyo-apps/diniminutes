@@ -17,20 +17,37 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -41,11 +58,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -53,13 +69,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -71,8 +87,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import java.io.File
@@ -81,15 +103,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.init(applicationContext)
-        setContent { DiniTheme { App() } }
+        ThemeState.mode.value = Prefs(applicationContext).theme
+        setContent {
+            DiniTheme {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { App() }
+            }
+        }
     }
-}
-
-@Composable
-fun DiniTheme(content: @Composable () -> Unit) {
-    val ctx = LocalContext.current
-    val scheme = if (Build.VERSION.SDK_INT >= 31) dynamicLightColorScheme(ctx) else lightColorScheme()
-    MaterialTheme(colorScheme = scheme, content = content)
 }
 
 @Composable
@@ -108,7 +128,161 @@ fun App() {
     }
 }
 
+// ---------------------------------------------------------------- Shared pieces
+
+@Composable
+fun AppTopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
+    TopAppBar(
+        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        navigationIcon = {
+            if (onBack != null) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+            }
+        },
+        actions = actions,
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.background,
+            titleContentColor = MaterialTheme.colorScheme.onBackground,
+            navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+            actionIconContentColor = MaterialTheme.colorScheme.onBackground,
+        ),
+    )
+}
+
+@Composable
+fun SectionTitle(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.primary,
+    )
+}
+
+@Composable
+fun StepHeader(n: Int, title: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(
+            Modifier.size(28.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                n.toString(),
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+        Text(title, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+fun LangPicker(label: String, value: String, onChange: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppChip("English", value == "en") { onChange("en") }
+            AppChip("Sinhala (සිංහල)", value == "si") { onChange("si") }
+        }
+    }
+}
+
+@Composable
+fun AppChip(text: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        enabled = enabled,
+        label = { Text(text) },
+        shape = RoundedCornerShape(50),
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ),
+    )
+}
+
+/** A text box for a model name, with one-tap suggestions. Free models are marked FREE. */
+@Composable
+fun ModelPicker(
+    label: String,
+    value: String,
+    options: List<String>,
+    enabled: Boolean = true,
+    onChange: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onChange,
+            label = { Text(label) },
+            singleLine = true,
+            enabled = enabled,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (o in options) {
+                val name = shortModel(o).removeSuffix(":free") + if (isFree(o)) "  ·  FREE" else ""
+                AppChip(name, value.trim() == o, enabled) { onChange(o) }
+            }
+        }
+        if (isFree(value)) {
+            Text(
+                "Free model: no cost, but strict rate limits, and the provider may keep your text. " +
+                    "It may also be weaker in Sinhala. Do not use it for confidential meetings.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.tertiary,
+            )
+        }
+    }
+}
+
+/** Shows the minutes with titles and bullets styled. Copy and Share use the raw text. */
+@Composable
+fun MinutesView(text: String) {
+    val cs = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (raw in text.lines()) {
+            val line = raw.trim().replace("**", "")
+            if (line.isEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                continue
+            }
+            val isHeading = line.startsWith("#") ||
+                (line.length in 3..45 && line == line.uppercase() && line.any { it.isLetter() } &&
+                    !line.startsWith("-"))
+            val isBullet = line.startsWith("- ") || line.startsWith("• ") || line.startsWith("* ")
+            when {
+                isHeading -> Text(
+                    line.trimStart('#', ' ').trimEnd(':'),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = cs.primary,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+                isBullet -> Row {
+                    Text("•  ", color = cs.primary)
+                    Text(line.drop(2), modifier = Modifier.weight(1f))
+                }
+                else -> Text(line)
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- Home
+
+@Composable
+fun StatTile(value: String, label: String, modifier: Modifier = Modifier) {
+    AppCard(modifier) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Text(value, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
 
 @Composable
 fun HomeScreen(go: (String) -> Unit) {
@@ -117,44 +291,81 @@ fun HomeScreen(go: (String) -> Unit) {
     val meetings = remember(ver) { Store.list() }
     val rec by RecorderService.state.collectAsState()
     val hasKey = remember { Prefs(ctx).apiKey.isNotBlank() }
+    val cs = MaterialTheme.colorScheme
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("DiniMinutes") },
-                actions = {
-                    IconButton(onClick = { go("settings") }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings")
-                    }
-                },
-            )
-        },
+        containerColor = cs.background,
         floatingActionButton = {
             if (rec.meetingId == null) {
-                ExtendedFloatingActionButton(onClick = { go("new") }) { Text("New meeting") }
+                ExtendedFloatingActionButton(
+                    onClick = { go("new") },
+                    containerColor = cs.primary,
+                    contentColor = cs.onPrimary,
+                    shape = RoundedCornerShape(50),
+                ) {
+                    MicGlyph(Modifier.size(22.dp), cs.onPrimary)
+                    Spacer(Modifier.width(10.dp))
+                    Text("New meeting", fontWeight = FontWeight.SemiBold)
+                }
             }
         },
     ) { pad ->
         LazyColumn(
             modifier = Modifier.padding(pad).fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 110.dp),
         ) {
+            item {
+                Box(
+                    Modifier.fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(cs.primaryContainer.copy(alpha = 0.6f), cs.background)))
+                        .padding(start = 20.dp, end = 8.dp, top = 28.dp, bottom = 20.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                        Column(Modifier.weight(1f)) {
+                            Text("DiniMinutes", style = MaterialTheme.typography.headlineLarge)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Record. Transcribe. Get the minutes.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(onClick = { go("settings") }) {
+                            Icon(Icons.Default.Settings, contentDescription = "Settings")
+                        }
+                    }
+                }
+            }
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    StatTile(meetings.size.toString(), "Meetings", Modifier.weight(1f))
+                    StatTile(fmtHours(meetings.sumOf { it.totalMs }), "Recorded", Modifier.weight(1f))
+                    StatTile(fmtCost(meetings.sumOf { it.totalCost() }), "Spent", Modifier.weight(1f))
+                }
+            }
+
             val recId = rec.meetingId
             if (recId != null) {
                 item {
-                    Card(
+                    AppCard(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                         onClick = { go("rec:$recId") },
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                        modifier = Modifier.fillMaxWidth(),
+                        container = cs.errorContainer,
                     ) {
-                        Text("Recording in progress. Tap to open.", Modifier.padding(16.dp))
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(10.dp).clip(CircleShape).background(cs.error))
+                            Spacer(Modifier.width(12.dp))
+                            Text("Recording in progress. Tap to open.", color = cs.onErrorContainer)
+                        }
                     }
                 }
             }
             if (!hasKey) {
                 item {
-                    Card(Modifier.fillMaxWidth()) {
+                    AppCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                         Column(Modifier.padding(16.dp)) {
                             Text("Add your OpenRouter key in Settings to transcribe meetings.")
                             TextButton(onClick = { go("settings") }) { Text("Open Settings") }
@@ -163,23 +374,55 @@ fun HomeScreen(go: (String) -> Unit) {
                 }
             }
             if (meetings.isEmpty()) {
-                item { Text("No meetings yet. Tap New meeting to start.", Modifier.padding(8.dp)) }
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(top = 48.dp, start = 32.dp, end = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier.size(96.dp).clip(CircleShape).background(cs.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) { MicGlyph(Modifier.size(44.dp), cs.onPrimaryContainer) }
+                        Spacer(Modifier.height(16.dp))
+                        Text("No meetings yet", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Tap New meeting, place the phone on the table and start recording.",
+                            textAlign = TextAlign.Center,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                item {
+                    Text(
+                        "Your meetings",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp),
+                    )
+                }
             }
             items(meetings, key = { it.id }) { m ->
-                val status = when {
-                    m.recording -> "Recording"
-                    m.minutes.isNotBlank() -> "Minutes ready"
-                    m.isComplete(m.selectedModel) -> "Transcript ready"
-                    else -> "Not transcribed yet"
+                val (status, color) = when {
+                    m.recording -> "Recording" to cs.error
+                    m.minutes.isNotBlank() -> "Minutes ready" to cs.primary
+                    m.isComplete(m.selectedModel) -> "Transcript ready" to cs.secondary
+                    else -> "New" to cs.onSurfaceVariant
                 }
-                Card(onClick = { go("detail:${m.id}") }, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text(m.title, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "${fmtDate(m.createdAt)}  ·  ${fmtTime(m.totalMs)}  ·  ${langName(m.language)}",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        Text(status, style = MaterialTheme.typography.labelLarge)
+                AppCard(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    onClick = { go("detail:${m.id}") },
+                ) {
+                    Row(Modifier.height(IntrinsicSize.Min)) {
+                        Box(Modifier.width(5.dp).fillMaxHeight().background(color))
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(m.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "${fmtDate(m.createdAt)}  ·  ${fmtTime(m.totalMs)}  ·  ${langName(m.language)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                            )
+                            Pill(status, color)
+                        }
                     }
                 }
             }
@@ -190,19 +433,9 @@ fun HomeScreen(go: (String) -> Unit) {
 // ---------------------------------------------------------------- New meeting
 
 @Composable
-fun LangPicker(label: String, value: String, onChange: (String) -> Unit) {
-    Column {
-        Text(label, style = MaterialTheme.typography.labelLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = value == "en", onClick = { onChange("en") }, label = { Text("English") })
-            FilterChip(selected = value == "si", onClick = { onChange("si") }, label = { Text("Sinhala (සිංහල)") })
-        }
-    }
-}
-
-@Composable
 fun NewScreen(go: (String) -> Unit) {
     val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
     var title by rememberSaveable { mutableStateOf("Meeting " + fmtDate(System.currentTimeMillis())) }
     var lang by rememberSaveable { mutableStateOf("en") }
     var minLang by rememberSaveable { mutableStateOf("en") }
@@ -219,34 +452,32 @@ fun NewScreen(go: (String) -> Unit) {
     }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("New meeting") },
-                navigationIcon = {
-                    IconButton(onClick = { go("home") }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-            )
-        },
+        containerColor = cs.background,
+        topBar = { AppTopBar("New meeting", onBack = { go("home") }) },
     ) { pad ->
         Column(
             Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("Title") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            LangPicker("Language spoken in this meeting", lang) { lang = it }
-            LangPicker("Language for the minutes", minLang) { minLang = it }
+            AppCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("Title") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    LangPicker("Language spoken in this meeting", lang) { lang = it }
+                    LangPicker("Language for the minutes", minLang) { minLang = it }
+                }
+            }
             Text(
                 "Tip: pick ONE spoken language per meeting. It is more accurate than auto-detect. " +
                     "Put the phone in the middle of the table, close to the speakers.",
                 style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
             )
             Button(
                 onClick = {
@@ -260,8 +491,12 @@ fun NewScreen(go: (String) -> Unit) {
                         launcher.launch(perms.toTypedArray())
                     }
                 },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Start recording") }
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+            ) {
+                MicGlyph(Modifier.size(22.dp), cs.onPrimary)
+                Spacer(Modifier.width(10.dp))
+                Text("Start recording", fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }
@@ -271,6 +506,7 @@ fun NewScreen(go: (String) -> Unit) {
 @Composable
 fun RecordingScreen(id: String, go: (String) -> Unit) {
     val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
     val st by RecorderService.state.collectAsState()
 
     // The service clears the state when it has finished saving.
@@ -278,26 +514,67 @@ fun RecordingScreen(id: String, go: (String) -> Unit) {
         if (st.meetingId == null) go(if (Store.load(id) != null) "detail:$id" else "home")
     }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("Recording") }) }) { pad ->
+    val level by animateFloatAsState(st.level, label = "level")
+    val pulse = rememberInfiniteTransition(label = "pulse")
+    val phase by pulse.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
+        label = "phase",
+    )
+    val ring = cs.primary
+
+    Box(
+        Modifier.fillMaxSize().background(
+            Brush.verticalGradient(listOf(cs.primaryContainer.copy(alpha = 0.55f), cs.background))
+        )
+    ) {
         Column(
-            Modifier.padding(pad).fillMaxSize().padding(24.dp),
+            Modifier.fillMaxSize().padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
+            Pill("● Recording", cs.error)
+            Spacer(Modifier.height(28.dp))
+
+            Box(Modifier.size(280.dp), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val max = size.minDimension / 2f
+                    val base = max * 0.42f
+                    for (k in 0..2) {
+                        val ph = (phase + k / 3f) % 1f
+                        drawCircle(
+                            color = ring.copy(alpha = (1f - ph) * 0.30f),
+                            radius = base + (max - base) * ph,
+                        )
+                    }
+                    drawCircle(color = ring.copy(alpha = 0.20f + 0.45f * level), radius = base * (1f + 0.30f * level))
+                }
+                MicGlyph(Modifier.size(72.dp), cs.onPrimaryContainer)
+            }
+
+            Spacer(Modifier.height(20.dp))
             Text(fmtTime(st.elapsedMs), style = MaterialTheme.typography.displayLarge)
-            Spacer(Modifier.height(12.dp))
-            Text("${st.chunks} parts saved safely (a new part every 2 minutes)")
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
-                "You can lock the screen. Keep the phone near the speakers and plugged in. " +
-                    "Do Not Disturb stops calls from interrupting.",
+                "${st.chunks} parts saved safely",
+                color = cs.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "The circle moves when the phone hears sound. You can lock the screen. " +
+                    "Keep the phone near the speakers and plugged in. Do Not Disturb stops calls from interrupting.",
                 style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
+                textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(32.dp))
             Button(
                 onClick = { RecorderService.stop(ctx) },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-            ) { Text("Stop and save") }
+                colors = ButtonDefaults.buttonColors(containerColor = cs.error, contentColor = cs.onError),
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+            ) { Text("Stop and save", fontWeight = FontWeight.SemiBold) }
         }
     }
 }
@@ -310,16 +587,8 @@ fun DetailScreen(id: String, go: (String) -> Unit) {
     val m = remember(ver) { Store.load(id) }
     if (m == null) {
         Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = { Text("Meeting") },
-                    navigationIcon = {
-                        IconButton(onClick = { go("home") }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
-                    },
-                )
-            },
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = { AppTopBar("Meeting", onBack = { go("home") }) },
         ) { pad -> Text("Meeting not found.", Modifier.padding(pad).padding(16.dp)) }
     } else {
         DetailContent(m, go)
@@ -327,22 +596,9 @@ fun DetailScreen(id: String, go: (String) -> Unit) {
 }
 
 @Composable
-fun ModelChips(current: String, onPick: (String) -> Unit, enabled: Boolean = true) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (p in STT_PRESETS) {
-            FilterChip(
-                selected = current == p,
-                onClick = { onPick(p) },
-                enabled = enabled,
-                label = { Text(shortModel(p)) },
-            )
-        }
-    }
-}
-
-@Composable
 fun DetailContent(m: Meeting, go: (String) -> Unit) {
     val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
     val prefs = remember { Prefs(ctx) }
     val prog by Processor.progress.collectAsState()
     val myProg = prog?.takeIf { it.meetingId == m.id }
@@ -350,6 +606,7 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
     val busy = myProg?.running == true
 
     var sttModel by rememberSaveable { mutableStateOf(m.selectedModel.ifEmpty { prefs.sttModel }) }
+    var minModel by rememberSaveable { mutableStateOf(m.minutesModel.ifEmpty { prefs.minutesModel }) }
     var tab by rememberSaveable { mutableStateOf(0) }
     var confirmDelete by remember { mutableStateOf(false) }
     var editIndex by remember { mutableStateOf(-1) }
@@ -382,14 +639,11 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
     }
 
     Scaffold(
+        containerColor = cs.background,
         topBar = {
-            TopAppBar(
-                title = { Text(m.title, maxLines = 1) },
-                navigationIcon = {
-                    IconButton(onClick = { go("home") }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
+            AppTopBar(
+                m.title,
+                onBack = { go("home") },
                 actions = {
                     IconButton(onClick = { confirmDelete = true }) {
                         Icon(Icons.Default.Delete, contentDescription = "Delete meeting")
@@ -400,36 +654,32 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
     ) { pad ->
         Column(
             Modifier.padding(pad).padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(
-                "${fmtDate(m.createdAt)}  ·  ${fmtTime(m.totalMs)}  ·  ${m.chunks.size} parts\n" +
-                    "Spoken: ${langName(m.language)}  ·  Minutes: ${langName(m.minutesLanguage)}",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            if (m.totalCost() > 0) {
-                Text(
-                    "Spent on this meeting: ${fmtCost(m.totalCost())} (as reported by OpenRouter)",
-                    style = MaterialTheme.typography.bodySmall,
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Pill(fmtTime(m.totalMs), cs.primary)
+                Pill("${langName(m.language)} → ${langName(m.minutesLanguage)}", cs.secondary)
+                if (m.totalCost() > 0) Pill("Spent ${fmtCost(m.totalCost())}", cs.tertiary)
             }
+            Text(
+                "${fmtDate(m.createdAt)}  ·  ${m.chunks.size} parts",
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
+            )
             if (m.recording) {
-                Text("This meeting is still recording.", color = MaterialTheme.colorScheme.error)
+                Text("This meeting is still recording.", color = cs.error)
             }
 
             // ---- 1. Transcribe
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("1. Transcribe", style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(
-                        value = sttModel,
-                        onValueChange = { sttModel = it },
-                        label = { Text("Transcription model") },
-                        singleLine = true,
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth(),
+            AppCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StepHeader(1, "Transcribe")
+                    ModelPicker("Transcription model", sttModel, STT_PRESETS, enabled = !busy) { sttModel = it }
+                    Text(
+                        "No free speech-to-text model exists, but whisper-large-v3 costs only about \$0.03 per hour of audio.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
                     )
-                    ModelChips(sttModel, { sttModel = it }, enabled = !busy)
 
                     val model = sttModel.trim()
                     val done = m.doneCount(model)
@@ -441,6 +691,7 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
                     Button(
                         onClick = { Processor.transcribe(ctx, m.id, model, restart = m.isComplete(model)) },
                         enabled = !anyRunning && !m.recording && m.chunks.isNotEmpty() && model.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth(),
                     ) { Text(label) }
 
                     if (busy && myProg != null) {
@@ -453,16 +704,21 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
                     }
                     val errText = myProg?.error
                     if (errText != null) {
-                        Text(errText, color = MaterialTheme.colorScheme.error)
+                        Text(errText, color = cs.error)
                         Text(
-                            "Finished parts are kept. Tap Resume to continue.",
+                            "Finished parts are kept. Tap the button again to continue.",
                             style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
                         )
                     }
 
                     val tried = m.transcripts.keys.filter { m.doneCount(it) > 0 }
                     if (tried.isNotEmpty()) {
-                        Text("Transcripts to compare (tap to use one):", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            "Transcripts to compare (tap to use one):",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = cs.onSurfaceVariant,
+                        )
                         Row(
                             Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -470,15 +726,10 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
                             for (t in tried) {
                                 val cost = m.costs[t]?.let { "  ${fmtCost(it)}" } ?: ""
                                 val partial = if (m.isComplete(t)) "" else " (partial)"
-                                FilterChip(
-                                    selected = m.selectedModel == t,
-                                    onClick = {
-                                        m.selectedModel = t
-                                        Store.save(m)
-                                    },
-                                    enabled = !busy,
-                                    label = { Text(shortModel(t) + partial + cost) },
-                                )
+                                AppChip(shortModel(t) + partial + cost, m.selectedModel == t, !busy) {
+                                    m.selectedModel = t
+                                    Store.save(m)
+                                }
                             }
                         }
                     }
@@ -486,32 +737,41 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
             }
 
             // ---- 2. Minutes
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("2. Minutes", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Written from the selected transcript with ${prefs.minutesModel}.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+            AppCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StepHeader(2, "Minutes")
+                    ModelPicker("Minutes model", minModel, MINUTES_PRESETS, enabled = !busy) { minModel = it }
                     Button(
-                        onClick = { Processor.makeMinutes(ctx, m.id) },
-                        enabled = !anyRunning && m.isComplete(m.selectedModel),
+                        onClick = {
+                            prefs.minutesModel = minModel.trim()
+                            Processor.makeMinutes(ctx, m.id, minModel.trim())
+                        },
+                        enabled = !anyRunning && m.isComplete(m.selectedModel) && minModel.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
                     ) { Text(if (m.minutes.isBlank()) "Write minutes" else "Write minutes again") }
                     if (!m.isComplete(m.selectedModel)) {
-                        Text("Finish a full transcript first.", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "Finish a full transcript first.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                        )
                     }
                 }
             }
 
             // ---- Results
-            TabRow(selectedTabIndex = tab) {
+            TabRow(
+                selectedTabIndex = tab,
+                containerColor = cs.background,
+                contentColor = cs.primary,
+            ) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Minutes") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Transcript") })
             }
 
             if (tab == 0) {
                 if (m.minutes.isBlank()) {
-                    Text("No minutes yet.")
+                    Text("No minutes yet.", color = cs.onSurfaceVariant)
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
@@ -528,27 +788,33 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
                             ctx.startActivity(Intent.createChooser(send, "Share minutes"))
                         }) { Text("Share") }
                     }
-                    SelectionContainer { Text(m.minutes) }
+                    AppCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp)) {
+                            SelectionContainer { MinutesView(m.minutes) }
+                        }
+                    }
                 }
             } else {
                 val tr = m.transcripts[m.selectedModel]
                 if (tr == null) {
-                    Text("No transcript yet.")
+                    Text("No transcript yet.", color = cs.onSurfaceVariant)
                 } else {
                     Text(
-                        "Tap a part's text to correct it. Tap the time to hear that part.",
+                        "Tap a part's text to correct it. Tap Play to hear that part.",
                         style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
                     )
                     var start = 0L
                     for (i in m.chunks.indices) {
                         val partStart = start
                         start += m.chunks[i].durationMs
                         val text = tr.getOrElse(i) { "" }
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(12.dp)) {
+                        AppCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 AssistChip(
                                     onClick = { togglePlay(i) },
                                     label = { Text((if (playing == i) "Stop  " else "Play  ") + fmtTime(partStart)) },
+                                    shape = RoundedCornerShape(50),
                                 )
                                 Text(
                                     text.ifEmpty { "(not transcribed yet)" },
@@ -557,8 +823,7 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
                                         .clickable(enabled = !busy && text.isNotEmpty()) {
                                             editIndex = i
                                             editText = text
-                                        }
-                                        .padding(top = 6.dp),
+                                        },
                                 )
                             }
                         }
@@ -619,78 +884,97 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
 @Composable
 fun SettingsScreen(go: (String) -> Unit) {
     val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
     val prefs = remember { Prefs(ctx) }
     var key by remember { mutableStateOf(prefs.apiKey) }
     var stt by remember { mutableStateOf(prefs.sttModel) }
     var minutesModel by remember { mutableStateOf(prefs.minutesModel) }
     var vocab by remember { mutableStateOf(prefs.vocabulary) }
+    val theme by ThemeState.mode.collectAsState()
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Settings") },
-                navigationIcon = {
-                    IconButton(onClick = { go("home") }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-            )
-        },
+        containerColor = cs.background,
+        topBar = { AppTopBar("Settings", onBack = { go("home") }) },
     ) { pad ->
         Column(
             Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            OutlinedTextField(
-                value = key,
-                onValueChange = { key = it; prefs.apiKey = it.trim() },
-                label = { Text("OpenRouter API key") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Text(
-                "Create a key at openrouter.ai/keys. Add a small credit (about \$5) and set a " +
-                    "spending limit on the key. The key is stored only on this phone.",
-                style = MaterialTheme.typography.bodySmall,
-            )
+            AppCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SectionTitle("Appearance")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for ((code, name) in listOf("dark" to "Dark", "light" to "Light", "system" to "Phone setting")) {
+                            AppChip(name, theme == code) {
+                                ThemeState.mode.value = code
+                                prefs.theme = code
+                            }
+                        }
+                    }
+                }
+            }
 
-            OutlinedTextField(
-                value = stt,
-                onValueChange = { stt = it; prefs.sttModel = it.trim() },
-                label = { Text("Default transcription model") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            ModelChips(stt, { stt = it; prefs.sttModel = it })
+            AppCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SectionTitle("OpenRouter key")
+                    OutlinedTextField(
+                        value = key,
+                        onValueChange = { key = it; prefs.apiKey = it.trim() },
+                        label = { Text("API key") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "Create a key at openrouter.ai/keys. Add a small credit (about \$5) and set a " +
+                            "spending limit on the key. The key is stored only on this phone.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                    )
+                }
+            }
 
-            OutlinedTextField(
-                value = minutesModel,
-                onValueChange = { minutesModel = it; prefs.minutesModel = it.trim() },
-                label = { Text("Minutes model") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Text(
-                "Use the exact model name from openrouter.ai/models.",
-                style = MaterialTheme.typography.bodySmall,
-            )
+            AppCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SectionTitle("Default models")
+                    ModelPicker("Transcription model", stt, STT_PRESETS) { stt = it; prefs.sttModel = it.trim() }
+                    ModelPicker("Minutes model", minutesModel, MINUTES_PRESETS) {
+                        minutesModel = it
+                        prefs.minutesModel = it.trim()
+                    }
+                    Text(
+                        "Use the exact name from openrouter.ai/models. Free models end with :free.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                    )
+                }
+            }
 
-            OutlinedTextField(
-                value = vocab,
-                onValueChange = { vocab = it; prefs.vocabulary = it },
-                label = { Text("Custom words (names, bank terms, product names)") },
-                minLines = 3,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Text(
-                "Separate with commas. These words help both the transcription and the minutes.",
-                style = MaterialTheme.typography.bodySmall,
-            )
+            AppCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SectionTitle("Custom words")
+                    OutlinedTextField(
+                        value = vocab,
+                        onValueChange = { vocab = it; prefs.vocabulary = it },
+                        label = { Text("Names, bank terms, product names") },
+                        minLines = 3,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "Separate with commas. These words help both the transcription and the minutes.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                    )
+                }
+            }
+
             Text(
                 "Privacy: meeting audio is sent to OpenRouter and its model providers for transcription. " +
                     "Do not use this app for confidential meetings unless your organisation allows it.",
                 style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
             )
         }
     }

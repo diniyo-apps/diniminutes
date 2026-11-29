@@ -204,15 +204,34 @@ class Prefs(ctx: Context) {
     var vocabulary: String
         get() = get("vocabulary", "")
         set(v) = put("vocabulary", v)
+
+    // "dark" (default), "light" or "system"
+    var theme: String
+        get() = get("theme", "dark")
+        set(v) = put("theme", v)
 }
 
+// There is no free speech-to-text model on OpenRouter, but Whisper is very cheap
+// (about $0.03 per hour of audio for large-v3).
 val STT_PRESETS = listOf(
     "openai/whisper-large-v3",
     "openai/whisper-large-v3-turbo",
+    "elevenlabs/scribe-v2",
+    "google/chirp-3",
     "openai/gpt-4o-transcribe",
     "openai/gpt-4o-mini-transcribe",
-    "openai/whisper-1",
 )
+
+// The first three are free models (slug ends with ":free").
+val MINUTES_PRESETS = listOf(
+    "google/gemma-4-31b-it:free",
+    "google/gemma-4-26b-a4b-it:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "anthropic/claude-sonnet-5.5",
+    "anthropic/claude-fable-5.2",
+)
+
+fun isFree(slug: String): Boolean = slug.trim().endsWith(":free")
 
 fun fmtTime(ms: Long): String {
     val s = ms / 1000
@@ -229,5 +248,7 @@ fun fmtDate(ms: Long): String =
 fun langName(code: String): String = if (code == "si") "Sinhala" else "English"
 
 fun shortModel(slug: String): String = slug.substringAfter("/")
+
+fun fmtHours(ms: Long): String = String.format(Locale.US, "%.1f h", ms / 3600000.0)
 
 fun fmtCost(usd: Double): String = String.format(Locale.US, "\$%.3f", usd)

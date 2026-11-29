@@ -93,8 +93,8 @@ object OpenRouter {
         return when (code) {
             401 -> "OpenRouter rejected the API key. Check it in Settings."
             402 -> "Not enough OpenRouter credit. Add credit and try again."
-            404 -> "Model not found. Check the model name. ($detail)"
-            429 -> "Too many requests. Wait a moment and try again."
+            404 -> "Model not found, or blocked by your OpenRouter privacy settings (free models need data sharing allowed). $detail"
+            429 -> "Too many requests (free models have strict limits). Wait a minute and try again."
             else -> "OpenRouter error $code: $detail"
         }
     }

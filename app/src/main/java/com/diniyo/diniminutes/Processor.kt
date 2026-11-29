@@ -118,9 +118,9 @@ object Processor {
 
     // ---------- Minutes ----------
 
-    fun makeMinutes(ctx: Context, id: String) {
+    fun makeMinutes(ctx: Context, id: String, model: String) {
         val app = ctx.applicationContext
-        startJob(id) { runMinutes(app, id) }
+        startJob(id) { runMinutes(app, id, model) }
     }
 
     private fun transcriptLines(m: Meeting, tr: List<String>): List<String> {
@@ -162,7 +162,7 @@ Use only what is in the text. Write [unclear] for garbled parts. Do not invent a
 ${if (vocab.isNotBlank()) "Expected names and terms: $vocab" else ""}
 """.trim()
 
-    private suspend fun runMinutes(ctx: Context, id: String) {
+    private suspend fun runMinutes(ctx: Context, id: String, modelName: String) {
         val prefs = Prefs(ctx)
         val key = prefs.apiKey
         if (key.isBlank()) return fail(id, "Add your OpenRouter key in Settings first.")
@@ -171,8 +171,8 @@ ${if (vocab.isNotBlank()) "Expected names and terms: $vocab" else ""}
         val tr = m.transcripts[tm]
         if (tr == null || !m.isComplete(tm)) return fail(id, "Finish the transcript first.")
 
-        val model = prefs.minutesModel.trim()
-        if (model.isBlank()) return fail(id, "Set a minutes model in Settings.")
+        val model = modelName.trim()
+        if (model.isBlank()) return fail(id, "Choose a minutes model first.")
         val lang = if (m.minutesLanguage == "si") "Sinhala (සිංහල)" else "English"
         val vocab = prefs.vocabulary.trim()
         val lines = transcriptLines(m, tr)
@@ -223,7 +223,7 @@ ${if (vocab.isNotBlank()) "Expected names and terms: $vocab" else ""}
     // ---------- Helpers ----------
 
     private suspend fun <T> withRetry(block: suspend () -> T): T {
-        for (attempt in 1..3) {
+        for (attempt in 1..4) {
             try {
                 return block()
             } catch (e: CancellationException) {
@@ -231,8 +231,10 @@ ${if (vocab.isNotBlank()) "Expected names and terms: $vocab" else ""}
             } catch (e: Exception) {
                 val clientError = e is OpenRouter.ApiException &&
                     e.code in 400..499 && e.code != 429 && e.code != 408
-                if (clientError || attempt == 3) throw e
-                delay(2000L * attempt)
+                if (clientError || attempt == 4) throw e
+                // Free models answer 429 often: wait longer before trying again.
+                val tooBusy = e is OpenRouter.ApiException && e.code == 429
+                delay((if (tooBusy) 6000L else 2000L) * attempt)
             }
         }
         throw IllegalStateException("unreachable")

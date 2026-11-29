@@ -32,6 +32,7 @@ class RecorderService : Service() {
         val startedAt: Long = 0L,
         val elapsedMs: Long = 0L,
         val chunks: Int = 0,
+        val level: Float = 0f,   // 0..1, how loud the microphone hears right now
     )
 
     companion object {
@@ -74,6 +75,19 @@ class RecorderService : Service() {
             val s = state.value
             state.value = s.copy(elapsedMs = System.currentTimeMillis() - s.startedAt)
             handler.postDelayed(this, 1000)
+        }
+    }
+
+    private val levelRunnable = object : Runnable {
+        override fun run() {
+            if (!active) return
+            val r = recorder
+            if (r != null) {
+                val amp = try { r.maxAmplitude } catch (e: Exception) { 0 }
+                val lvl = Math.sqrt(amp / 32767.0).toFloat().coerceIn(0f, 1f)
+                state.value = state.value.copy(level = lvl)
+            }
+            handler.postDelayed(this, 120)
         }
     }
 
@@ -122,6 +136,7 @@ class RecorderService : Service() {
             return fail("Could not start the microphone: ${e.message}")
         }
         handler.postDelayed(tickRunnable, 1000)
+        handler.postDelayed(levelRunnable, 120)
     }
 
     private fun startChunk() {
