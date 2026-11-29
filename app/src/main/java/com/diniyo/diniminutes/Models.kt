@@ -11,6 +11,11 @@ import java.util.Locale
 
 const val NO_SPEECH = "[no speech]"
 
+/** A screen to open, set when the user taps a notification. */
+object Nav {
+    val request = MutableStateFlow<String?>(null)
+}
+
 data class Chunk(val file: String, val durationMs: Long)
 
 class Meeting(

@@ -37,9 +37,24 @@ object Processor {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     @Volatile private var job: Job? = null
 
-    private fun startJob(id: String, block: suspend () -> Unit) {
+    /** Stops the running job. Finished parts stay saved, so it can be resumed. */
+    fun cancel() {
+        val j = job
+        if (j?.isActive == true) {
+            val id = progress.value?.meetingId ?: ""
+            j.cancel()
+            progress.value = Progress(id, "Cancelled", running = false)
+        }
+    }
+
+    private fun startJob(ctx: Context, id: String, block: suspend () -> Unit) {
         if (job?.isActive == true) return
         progress.value = Progress(id, "Starting")
+        try {
+            ProcessingService.start(ctx)
+        } catch (e: Exception) {
+            // Without the service the job still runs, but only while the app is open.
+        }
         job = scope.launch {
             try {
                 block()
@@ -59,7 +74,7 @@ object Processor {
 
     fun transcribe(ctx: Context, id: String, model: String, restart: Boolean) {
         val app = ctx.applicationContext
-        startJob(id) { runTranscribe(app, id, model, restart) }
+        startJob(app, id) { runTranscribe(app, id, model, restart) }
     }
 
     private suspend fun runTranscribe(ctx: Context, id: String, model: String, restart: Boolean) {
@@ -120,7 +135,7 @@ object Processor {
 
     fun makeMinutes(ctx: Context, id: String, model: String) {
         val app = ctx.applicationContext
-        startJob(id) { runMinutes(app, id, model) }
+        startJob(app, id) { runMinutes(app, id, model) }
     }
 
     private fun transcriptLines(m: Meeting, tr: List<String>): List<String> {

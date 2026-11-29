@@ -104,11 +104,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Store.init(applicationContext)
         ThemeState.mode.value = Prefs(applicationContext).theme
+        Nav.request.value = intent?.getStringExtra("route")
         setContent {
             DiniTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { App() }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        Nav.request.value = intent.getStringExtra("route")
     }
 }
 
@@ -116,6 +123,16 @@ class MainActivity : ComponentActivity() {
 fun App() {
     var route by rememberSaveable { mutableStateOf("home") }
     val go: (String) -> Unit = { route = it }
+
+    // A tapped notification asks to open a meeting.
+    val request by Nav.request.collectAsState()
+    LaunchedEffect(request) {
+        val r = request
+        if (r != null) {
+            route = r
+            Nav.request.value = null
+        }
+    }
 
     BackHandler(enabled = route != "home" && !route.startsWith("rec:")) { route = "home" }
 
@@ -615,6 +632,17 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
     val player = remember { mutableStateOf<MediaPlayer?>(null) }
     DisposableEffect(Unit) { onDispose { player.value?.release() } }
 
+    // Ask once for permission to show the "ready" notification (Android 13 and above).
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    fun askNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     fun togglePlay(i: Int) {
         val wasPlaying = playing == i
         player.value?.release()
@@ -689,7 +717,10 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
                         else -> "Transcribe"
                     }
                     Button(
-                        onClick = { Processor.transcribe(ctx, m.id, model, restart = m.isComplete(model)) },
+                        onClick = {
+                            askNotifications()
+                            Processor.transcribe(ctx, m.id, model, restart = m.isComplete(model))
+                        },
                         enabled = !anyRunning && !m.recording && m.chunks.isNotEmpty() && model.isNotEmpty(),
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(label) }
@@ -698,9 +729,10 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
                         val f = if (myProg.total > 0) myProg.done.toFloat() / myProg.total else 0f
                         LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth())
                         Text(
-                            "${myProg.message} ${myProg.done}/${myProg.total}. Keep the app open.",
+                            "${myProg.message} ${myProg.done}/${myProg.total}. You can lock the screen or leave the app.",
                             style = MaterialTheme.typography.bodySmall,
                         )
+                        TextButton(onClick = { Processor.cancel() }) { Text("Cancel") }
                     }
                     val errText = myProg?.error
                     if (errText != null) {
@@ -744,6 +776,7 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
                     Button(
                         onClick = {
                             prefs.minutesModel = minModel.trim()
+                            askNotifications()
                             Processor.makeMinutes(ctx, m.id, minModel.trim())
                         },
                         enabled = !anyRunning && m.isComplete(m.selectedModel) && minModel.isNotBlank(),
