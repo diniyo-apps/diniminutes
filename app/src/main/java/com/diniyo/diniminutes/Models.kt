@@ -210,6 +210,15 @@ class Prefs(ctx: Context) {
         get() = get("vocabulary", "")
         set(v) = put("vocabulary", v)
 
+    // True after "Test connection" confirmed the key works
+    var keyVerified: Boolean
+        get() = sp.getBoolean("keyVerified", false)
+        set(v) = sp.edit().putBoolean("keyVerified", v).apply()
+
+    var hideGettingStarted: Boolean
+        get() = sp.getBoolean("hideGettingStarted", false)
+        set(v) = sp.edit().putBoolean("hideGettingStarted", v).apply()
+
     // Recording stops by itself after this many hours (0 = never)
     var maxRecordingHours: Int
         get() = sp.getInt("maxRecordingHours", 3)

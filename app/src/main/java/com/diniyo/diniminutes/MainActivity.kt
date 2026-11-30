@@ -17,6 +17,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -57,6 +61,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -82,6 +87,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -90,19 +96,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import java.io.File
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.init(applicationContext)
+        Catalog.init(applicationContext)
+        Catalog.refresh(applicationContext)
         ThemeState.mode.value = Prefs(applicationContext).theme
         Nav.request.value = intent?.getStringExtra("route")
         setContent {
@@ -136,12 +148,18 @@ fun App() {
 
     BackHandler(enabled = route != "home" && !route.startsWith("rec:")) { route = "home" }
 
-    when {
-        route == "new" -> NewScreen(go)
-        route == "settings" -> SettingsScreen(go)
-        route.startsWith("rec:") -> RecordingScreen(route.removePrefix("rec:"), go)
-        route.startsWith("detail:") -> DetailScreen(route.removePrefix("detail:"), go)
-        else -> HomeScreen(go)
+    AnimatedContent(
+        targetState = route,
+        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+        label = "route",
+    ) { r ->
+        when {
+            r == "new" -> NewScreen(go)
+            r == "settings" -> SettingsScreen(go)
+            r.startsWith("rec:") -> RecordingScreen(r.removePrefix("rec:"), go)
+            r.startsWith("detail:") -> DetailScreen(r.removePrefix("detail:"), go)
+            else -> HomeScreen(go)
+        }
     }
 }
 
@@ -221,42 +239,6 @@ fun AppChip(text: String, selected: Boolean, enabled: Boolean = true, onClick: (
     )
 }
 
-/** A text box for a model name, with one-tap suggestions. Free models are marked FREE. */
-@Composable
-fun ModelPicker(
-    label: String,
-    value: String,
-    options: List<String>,
-    enabled: Boolean = true,
-    onChange: (String) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
-            value = value,
-            onValueChange = onChange,
-            label = { Text(label) },
-            singleLine = true,
-            enabled = enabled,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (o in options) {
-                val name = shortModel(o).removeSuffix(":free") + if (isFree(o)) "  ·  FREE" else ""
-                AppChip(name, value.trim() == o, enabled) { onChange(o) }
-            }
-        }
-        if (isFree(value)) {
-            Text(
-                "Free model: no cost, but strict rate limits, and the provider may keep your text. " +
-                    "It may also be weaker in Sinhala. Do not use it for confidential meetings.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.tertiary,
-            )
-        }
-    }
-}
-
 /** Shows the minutes with titles and bullets styled. Copy and Share use the raw text. */
 @Composable
 fun MinutesView(text: String) {
@@ -309,6 +291,8 @@ fun HomeScreen(go: (String) -> Unit) {
     val meetings = remember(ver) { Store.list() }
     val rec by RecorderService.state.collectAsState()
     val hasKey = remember { Prefs(ctx).apiKey.isNotBlank() }
+    val verified = remember { Prefs(ctx).keyVerified }
+    var hideStart by remember { mutableStateOf(Prefs(ctx).hideGettingStarted) }
     val cs = MaterialTheme.colorScheme
 
     Scaffold(
@@ -347,6 +331,10 @@ fun HomeScreen(go: (String) -> Unit) {
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = cs.onSurfaceVariant,
                             )
+                            Spacer(Modifier.height(8.dp))
+                            if (!hasKey) Pill("Not connected", cs.tertiary)
+                            else if (verified) Pill("Connected", OkGreen)
+                            else Pill("Key not tested", cs.tertiary)
                         }
                         IconButton(onClick = { go("settings") }) {
                             Icon(Icons.Default.Settings, contentDescription = "Settings")
@@ -381,12 +369,28 @@ fun HomeScreen(go: (String) -> Unit) {
                     }
                 }
             }
-            if (!hasKey) {
+            if (!hideStart && !(hasKey && verified && meetings.any { it.minutes.isNotBlank() })) {
                 item {
                     AppCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text("Add your OpenRouter key in Settings to transcribe meetings.")
-                            TextButton(onClick = { go("settings") }) { Text("Open Settings") }
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Getting started", style = MaterialTheme.typography.titleMedium)
+                            val steps = listOf(
+                                Triple("Add your OpenRouter key", hasKey, "settings"),
+                                Triple("Test the connection", verified, "settings"),
+                                Triple("Record a short test meeting", meetings.isNotEmpty(), "new"),
+                                Triple("Transcribe it and make minutes", meetings.any { it.minutes.isNotBlank() }, ""),
+                            )
+                            for ((label, done, target) in steps) {
+                                Row(
+                                    Modifier.fillMaxWidth().clickable(enabled = target.isNotEmpty() && !done) { go(target) },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    StatusDot(if (done) 1 else null, 22.dp)
+                                    Text(label, color = if (done) cs.onSurfaceVariant else cs.onSurface)
+                                }
+                            }
+                            TextButton(onClick = { Prefs(ctx).hideGettingStarted = true; hideStart = true }) { Text("Hide this") }
                         }
                     }
                 }
@@ -500,6 +504,7 @@ fun NewScreen(go: (String) -> Unit) {
             )
             Button(
                 onClick = {
+                    LocalHapticHolder.perform(ctx)
                     val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
                         PackageManager.PERMISSION_GRANTED
                     if (granted) {
@@ -590,7 +595,7 @@ fun RecordingScreen(id: String, go: (String) -> Unit) {
             )
             Spacer(Modifier.height(32.dp))
             Button(
-                onClick = { RecorderService.stop(ctx) },
+                onClick = { LocalHapticHolder.perform(ctx); RecorderService.stop(ctx) },
                 colors = ButtonDefaults.buttonColors(containerColor = cs.error, contentColor = cs.onError),
                 modifier = Modifier.fillMaxWidth().height(56.dp),
             ) { Text("Stop and save", fontWeight = FontWeight.SemiBold) }
@@ -704,7 +709,7 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
             AppCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     StepHeader(1, "Transcribe")
-                    ModelPicker("Transcription model", sttModel, STT_PRESETS, enabled = !busy) { sttModel = it }
+                    ModelPickerField("Transcription model", ModelKind.STT, sttModel, enabled = !busy) { sttModel = it }
                     Text(
                         "No free speech-to-text model exists, but whisper-large-v3 costs only about \$0.03 per hour of audio.",
                         style = MaterialTheme.typography.bodySmall,
@@ -774,7 +779,7 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
             AppCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     StepHeader(2, "Minutes")
-                    ModelPicker("Minutes model", minModel, MINUTES_PRESETS, enabled = !busy) { minModel = it }
+                    ModelPickerField("Minutes model", ModelKind.CHAT, minModel, enabled = !busy) { minModel = it }
                     Button(
                         onClick = {
                             prefs.minutesModel = minModel.trim()
@@ -927,6 +932,12 @@ fun SettingsScreen(go: (String) -> Unit) {
     var vocab by remember { mutableStateOf(prefs.vocabulary) }
     var maxHours by remember { mutableStateOf(prefs.maxRecordingHours) }
     val theme by ThemeState.mode.collectAsState()
+    var verified by remember { mutableStateOf(prefs.keyVerified) }
+    var testing by remember { mutableStateOf(false) }
+    var showKey by remember { mutableStateOf(false) }
+    var diag by remember { mutableStateOf<List<DiagLine>>(emptyList()) }
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     val versionText = remember {
         try {
             val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
@@ -962,16 +973,57 @@ fun SettingsScreen(go: (String) -> Unit) {
 
             AppCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SectionTitle("OpenRouter key")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { SectionTitle("Connection") }
+                        if (key.isBlank()) Pill("No key", cs.onSurfaceVariant)
+                        else if (verified) Pill("Connected", OkGreen)
+                        else Pill("Not tested", cs.tertiary)
+                    }
                     OutlinedTextField(
                         value = key,
-                        onValueChange = { key = it; prefs.apiKey = it.trim() },
-                        label = { Text("API key") },
+                        onValueChange = { key = it; prefs.apiKey = it.trim(); prefs.keyVerified = false; verified = false; diag = emptyList() },
+                        label = { Text("OpenRouter API key") },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = { TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Hide" else "Show") } },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            testing = true
+                            scope.launch {
+                                diag = try { Diagnostics.run(ctx.applicationContext) } catch (e: Exception) {
+                                    listOf(DiagLine(-1, "Test failed", e.message ?: e.toString()))
+                                }
+                                verified = prefs.keyVerified
+                                testing = false
+                            }
+                        },
+                        enabled = !testing && key.isNotBlank(),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                    ) {
+                        if (testing) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = cs.onPrimary)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Testing")
+                        } else {
+                            Text("Test connection")
+                        }
+                    }
+                    for (d in diag) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            StatusDot(d.status, 22.dp)
+                            Column {
+                                Text(d.title, style = MaterialTheme.typography.titleSmall)
+                                if (d.detail.isNotBlank()) {
+                                    Text(d.detail, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
                     Text(
                         "Create a key at openrouter.ai/keys. Add a small credit (about \$5) and set a " +
                             "spending limit on the key. The key is stored only on this phone.",
@@ -982,15 +1034,15 @@ fun SettingsScreen(go: (String) -> Unit) {
             }
 
             AppCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     SectionTitle("Default models")
-                    ModelPicker("Transcription model", stt, STT_PRESETS) { stt = it; prefs.sttModel = it.trim() }
-                    ModelPicker("Minutes model", minutesModel, MINUTES_PRESETS) {
+                    ModelPickerField("Transcription model", ModelKind.STT, stt) { stt = it; prefs.sttModel = it.trim() }
+                    ModelPickerField("Minutes model", ModelKind.CHAT, minutesModel) {
                         minutesModel = it
                         prefs.minutesModel = it.trim()
                     }
                     Text(
-                        "Use the exact name from openrouter.ai/models. Free models end with :free.",
+                        "Tap a model to choose from the live OpenRouter list, grouped by provider. Free models end with :free.",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                     )
@@ -1066,6 +1118,18 @@ fun SettingsScreen(go: (String) -> Unit) {
                 }
             }
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+/** A short vibration for important taps. */
+object LocalHapticHolder {
+    @Suppress("DEPRECATION")
+    fun perform(ctx: Context) {
+        try {
+            val v = ctx.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+            v?.vibrate(android.os.VibrationEffect.createOneShot(25, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+        } catch (e: Exception) {
         }
     }
 }

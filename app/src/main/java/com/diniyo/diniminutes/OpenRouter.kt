@@ -25,6 +25,59 @@ object OpenRouter {
         .readTimeout(240, TimeUnit.SECONDS)
         .build()
 
+    data class KeyInfo(
+        val label: String,
+        val usage: Double,
+        val limit: Double?,
+        val limitRemaining: Double?,
+        val freeUsed: Int?,
+        val freeLimit: Int?,
+        val freeRemaining: Int?,
+        val isFreeTier: Boolean,
+    )
+
+    /** GET request. The key is optional (the model list is public). */
+    suspend fun getJson(path: String, key: String): JSONObject = withContext(Dispatchers.IO) {
+        val b = Request.Builder().url(BASE + path).header("X-Title", "DiniMinutes")
+        if (key.isNotBlank()) b.header("Authorization", "Bearer $key")
+        client.newCall(b.get().build()).execute().use { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw ApiException(errorMessage(resp.code, text), resp.code)
+            try {
+                JSONObject(text)
+            } catch (e: Exception) {
+                throw ApiException("Unexpected reply from OpenRouter.", resp.code)
+            }
+        }
+    }
+
+    /** Checks the key and reads its usage, spending limit and free-model quota. */
+    suspend fun keyInfo(key: String): KeyInfo {
+        val d = getJson("/key", key).optJSONObject("data")
+            ?: throw ApiException("Unexpected reply from OpenRouter.", 0)
+        fun num(k: String): Double? =
+            if (!d.has(k) || d.isNull(k)) null else d.optDouble(k).takeIf { !it.isNaN() }
+        val free = d.optJSONObject("free_model_daily_requests")
+        return KeyInfo(
+            label = d.optString("label"),
+            usage = d.optDouble("usage", 0.0),
+            limit = num("limit"),
+            limitRemaining = num("limit_remaining"),
+            freeUsed = free?.optInt("used"),
+            freeLimit = free?.optInt("limit"),
+            freeRemaining = free?.optInt("remaining"),
+            isFreeTier = d.optBoolean("is_free_tier"),
+        )
+    }
+
+    /** Credit left on the account, or null if OpenRouter does not allow this key to read it. */
+    suspend fun balance(key: String): Double? = try {
+        val d = getJson("/credits", key).optJSONObject("data")
+        if (d == null) null else d.optDouble("total_credits", 0.0) - d.optDouble("total_usage", 0.0)
+    } catch (e: Exception) {
+        null
+    }
+
     /** Speech to text for one audio chunk (m4a). */
     suspend fun transcribe(
         key: String,
