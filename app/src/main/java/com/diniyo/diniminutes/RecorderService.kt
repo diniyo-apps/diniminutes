@@ -51,7 +51,16 @@ class RecorderService : Service() {
 
         val state = MutableStateFlow(RecState())
 
+        // Moments the user marked during this recording (ms from the start)
+        val bookmarks = MutableStateFlow<List<Long>>(emptyList())
+
+        fun addBookmark() {
+            if (state.value.meetingId == null) return
+            bookmarks.value = bookmarks.value + state.value.elapsedMs
+        }
+
         fun start(ctx: Context, id: String) {
+            bookmarks.value = emptyList()
             state.value = RecState(meetingId = id, startedAt = System.currentTimeMillis())
             val i = Intent(ctx, RecorderService::class.java)
                 .setAction(ACTION_START)
@@ -202,6 +211,7 @@ class RecorderService : Service() {
             if (ok && f.exists() && f.length() > 2000) {
                 m.chunks.add(Chunk(f.name, System.currentTimeMillis() - started))
                 chunkIndex++
+                syncBookmarks(m)
                 Store.save(m)
                 state.value = state.value.copy(chunks = m.chunks.size)
             } else {
@@ -245,6 +255,11 @@ class RecorderService : Service() {
         finishAndStop()
     }
 
+    private fun syncBookmarks(m: Meeting) {
+        m.bookmarks.clear()
+        m.bookmarks.addAll(bookmarks.value)
+    }
+
     private fun finishAndStop() {
         active = false
         handler.removeCallbacksAndMessages(null)
@@ -255,6 +270,7 @@ class RecorderService : Service() {
                 Store.delete(m.id)
             } else {
                 m.recording = false
+                syncBookmarks(m)
                 Store.save(m)
             }
         }

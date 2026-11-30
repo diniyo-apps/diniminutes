@@ -37,6 +37,8 @@ class Meeting(
     var minutes = ""
     var minutesModel = ""
     var recording = false
+    var template = "technical"
+    val bookmarks = mutableListOf<Long>()   // ms from the start, marked while recording
 
     val totalMs: Long get() = chunks.sumOf { it.durationMs }
 
@@ -82,6 +84,10 @@ private fun Meeting.toJson(): JSONObject {
     o.put("minutes", minutes)
     o.put("minutesModel", minutesModel)
     o.put("recording", recording)
+    o.put("template", template)
+    val ba = JSONArray()
+    for (b in bookmarks) ba.put(b)
+    o.put("bookmarks", ba)
     return o
 }
 
@@ -123,6 +129,9 @@ private fun meetingFromJson(o: JSONObject): Meeting {
     m.minutes = o.optString("minutes")
     m.minutesModel = o.optString("minutesModel")
     m.recording = o.optBoolean("recording")
+    m.template = o.optString("template", "technical")
+    val ba = o.optJSONArray("bookmarks")
+    if (ba != null) for (i in 0 until ba.length()) m.bookmarks.add(ba.optLong(i))
     return m
 }
 
@@ -206,6 +215,10 @@ class Prefs(ctx: Context) {
         get() = get("minutesModel", "anthropic/claude-sonnet-5.5")
         set(v) = put("minutesModel", v)
 
+    var lastTemplate: String
+        get() = get("lastTemplate", "technical")
+        set(v) = put("lastTemplate", v)
+
     var vocabulary: String
         get() = get("vocabulary", "")
         set(v) = put("vocabulary", v)
@@ -275,3 +288,22 @@ fun shortModel(slug: String): String = slug.substringAfter("/")
 fun fmtHours(ms: Long): String = String.format(Locale.US, "%.1f h", ms / 3600000.0)
 
 fun fmtCost(usd: Double): String = String.format(Locale.US, "\$%.3f", usd)
+
+/** Text around the first match, or null when the meeting does not contain the words. */
+fun Meeting.searchHit(q: String): String? {
+    val query = q.trim()
+    if (query.isEmpty()) return null
+    fun snippet(text: String): String? {
+        val i = text.indexOf(query, ignoreCase = true)
+        if (i < 0) return null
+        val a = maxOf(0, i - 40)
+        val b = minOf(text.length, i + query.length + 70)
+        return (if (a > 0) "…" else "") + text.substring(a, b).replace('\n', ' ') + (if (b < text.length) "…" else "")
+    }
+    snippet(title)?.let { return it }
+    snippet(minutes)?.let { return "Minutes: $it" }
+    for (list in transcripts.values) {
+        for (t in list) snippet(t)?.let { return "Transcript: $it" }
+    }
+    return null
+}

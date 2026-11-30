@@ -148,10 +148,10 @@ object Processor {
         return out
     }
 
-    private fun minutesSystem(lang: String, vocab: String): String = """
+    private fun minutesSystem(lang: String, vocab: String, t: Template, marks: String): String = """
 You write meeting minutes from an automatic speech-to-text transcript.
 The transcript has errors, especially for Sinhala, names and technical terms.
-The meeting is a technical discussion (systems, software, integrations, infrastructure, projects).
+${t.about}
 
 Rules:
 - Use only what is in the transcript. Never invent people, decisions, numbers, dates or owners.
@@ -162,15 +162,10 @@ Rules:
 - Plain text only. No Markdown symbols except "-" for bullet points. Put each section title in CAPITAL LETTERS on its own line.
 
 Sections, in this order:
-SUMMARY (3 to 5 sentences)
-KEY POINTS
-TECHNICAL DETAILS (systems, components, versions, configurations, environments and numbers mentioned)
-DECISIONS
-ACTION ITEMS (task - owner if stated - due date if stated - time mark)
-RISKS AND BLOCKERS
-OPEN QUESTIONS
+${t.sections}
 If a section has nothing, write "None noted."
 ${if (vocab.isNotBlank()) "\nExpected names and terms: $vocab" else ""}
+${if (marks.isNotBlank()) "\nThe user bookmarked these moments as important: $marks. Add a final section BOOKMARKED MOMENTS that says what was discussed around each one." else ""}
 """.trim()
 
     private fun partSystem(lang: String, vocab: String): String = """
@@ -195,6 +190,8 @@ ${if (vocab.isNotBlank()) "Expected names and terms: $vocab" else ""}
         val lang = if (m.minutesLanguage == "si") "Sinhala (සිංහල)" else "English"
         val vocab = prefs.vocabulary.trim()
         val lines = transcriptLines(m, tr)
+        val tpl = templateById(m.template)
+        val marks = m.bookmarks.sorted().joinToString(", ") { "[" + fmtTime(it) + "]" }
         val header = "Meeting: ${m.title}\nDate: ${fmtDate(m.createdAt)}\n\n"
 
         progress.value = Progress(id, "Writing minutes", 0, 1)
@@ -203,7 +200,7 @@ ${if (vocab.isNotBlank()) "Expected names and terms: $vocab" else ""}
         val totalChars = lines.sumOf { it.length }
         if (totalChars <= 60_000) {
             val user = header + "TRANSCRIPT:\n" + lines.joinToString("\n\n")
-            result = withRetry { OpenRouter.chat(key, model, minutesSystem(lang, vocab), user) }
+            result = withRetry { OpenRouter.chat(key, model, minutesSystem(lang, vocab, tpl, marks), user) }
         } else {
             // Long meeting: take notes part by part, then merge the notes.
             val groups = mutableListOf<String>()
@@ -228,7 +225,7 @@ ${if (vocab.isNotBlank()) "Expected names and terms: $vocab" else ""}
             progress.value = Progress(id, "Writing minutes", groups.size, groups.size + 1)
             val user = header + "NOTES FROM EACH PART OF THE MEETING, IN ORDER:\n" +
                 notes.joinToString("\n\n---\n\n")
-            val fin = withRetry { OpenRouter.chat(key, model, minutesSystem(lang, vocab), user) }
+            val fin = withRetry { OpenRouter.chat(key, model, minutesSystem(lang, vocab, tpl, marks), user) }
             result = ApiResult(fin.text, cost + fin.cost)
         }
 

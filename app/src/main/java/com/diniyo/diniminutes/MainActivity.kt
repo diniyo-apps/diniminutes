@@ -290,6 +290,11 @@ fun HomeScreen(go: (String) -> Unit) {
     val ver by Store.version.collectAsState()
     val meetings = remember(ver) { Store.list() }
     val rec by RecorderService.state.collectAsState()
+    var query by rememberSaveable { mutableStateOf("") }
+    val hits = remember(ver, query) {
+        if (query.isBlank()) emptyMap<String, String>() else meetings.mapNotNull { m -> m.searchHit(query)?.let { m.id to it } }.toMap()
+    }
+    val shown = if (query.isBlank()) meetings else meetings.filter { it.id in hits }
     val hasKey = remember { Prefs(ctx).apiKey.isNotBlank() }
     val verified = remember { Prefs(ctx).keyVerified }
     var hideStart by remember { mutableStateOf(Prefs(ctx).hideGettingStarted) }
@@ -395,6 +400,19 @@ fun HomeScreen(go: (String) -> Unit) {
                     }
                 }
             }
+            if (meetings.isNotEmpty()) {
+                item {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = { Text("Search all meetings") },
+                        singleLine = true,
+                        trailingIcon = { if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("Clear") } },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+            }
             if (meetings.isEmpty()) {
                 item {
                     Column(
@@ -417,13 +435,13 @@ fun HomeScreen(go: (String) -> Unit) {
             } else {
                 item {
                     Text(
-                        "Your meetings",
+                        if (query.isBlank()) "Your meetings" else "${shown.size} found",
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp),
                     )
                 }
             }
-            items(meetings, key = { it.id }) { m ->
+            items(shown, key = { it.id }) { m ->
                 val (status, color) = when {
                     m.recording -> "Recording" to cs.error
                     m.minutes.isNotBlank() -> "Minutes ready" to cs.primary
@@ -444,6 +462,10 @@ fun HomeScreen(go: (String) -> Unit) {
                                 color = cs.onSurfaceVariant,
                             )
                             Pill(status, color)
+                            val hit = hits[m.id]
+                            if (hit != null) {
+                                Text(hit, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
@@ -593,7 +615,16 @@ fun RecordingScreen(id: String, go: (String) -> Unit) {
                 color = cs.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.height(20.dp))
+            val marks by RecorderService.bookmarks.collectAsState()
+            OutlinedButton(
+                onClick = { LocalHapticHolder.perform(ctx); RecorderService.addBookmark() },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+            ) {
+                Text(if (marks.isEmpty()) "\u2605  Bookmark this moment" else "\u2605  Bookmark this moment (${marks.size})")
+            }
+            Spacer(Modifier.height(12.dp))
             Button(
                 onClick = { LocalHapticHolder.perform(ctx); RecorderService.stop(ctx) },
                 colors = ButtonDefaults.buttonColors(containerColor = cs.error, contentColor = cs.onError),
@@ -631,6 +662,7 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
 
     var sttModel by rememberSaveable { mutableStateOf(m.selectedModel.ifEmpty { prefs.sttModel }) }
     var minModel by rememberSaveable { mutableStateOf(m.minutesModel.ifEmpty { prefs.minutesModel }) }
+    var tpl by rememberSaveable { mutableStateOf(if (m.minutes.isBlank()) prefs.lastTemplate else m.template) }
     var tab by rememberSaveable { mutableStateOf(0) }
     var confirmDelete by remember { mutableStateOf(false) }
     var editIndex by remember { mutableStateOf(-1) }
@@ -780,9 +812,17 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     StepHeader(2, "Minutes")
                     ModelPickerField("Minutes model", ModelKind.CHAT, minModel, enabled = !busy) { minModel = it }
+                    Text("Minutes style", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (t in TEMPLATES) AppChip(t.name, tpl == t.id, !busy) { tpl = t.id }
+                    }
+                    Text(templateById(tpl).hint, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                     Button(
                         onClick = {
                             prefs.minutesModel = minModel.trim()
+                            prefs.lastTemplate = tpl
+                            m.template = tpl
+                            Store.save(m)
                             askNotifications()
                             Processor.makeMinutes(ctx, m.id, minModel.trim())
                         },
@@ -826,7 +866,9 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
                                 putExtra(Intent.EXTRA_TEXT, m.minutes)
                             }
                             ctx.startActivity(Intent.createChooser(send, "Share minutes"))
-                        }) { Text("Share") }
+                        }) { Text("Text") }
+                        OutlinedButton(onClick = { Export.sharePdf(ctx, m) }) { Text("PDF") }
+                        OutlinedButton(onClick = { Export.shareWord(ctx, m) }) { Text("Word") }
                     }
                     AppCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp)) {
@@ -851,11 +893,18 @@ fun DetailContent(m: Meeting, go: (String) -> Unit) {
                         val text = tr.getOrElse(i) { "" }
                         AppCard(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                AssistChip(
-                                    onClick = { togglePlay(i) },
-                                    label = { Text((if (playing == i) "Stop  " else "Play  ") + fmtTime(partStart)) },
-                                    shape = RoundedCornerShape(50),
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    AssistChip(
+                                        onClick = { togglePlay(i) },
+                                        label = { Text((if (playing == i) "Stop  " else "Play  ") + fmtTime(partStart)) },
+                                        shape = RoundedCornerShape(50),
+                                    )
+                                    for (b in m.bookmarks) {
+                                        if (b >= partStart && b < partStart + m.chunks[i].durationMs) {
+                                            Pill("\u2605 " + fmtTime(b), cs.tertiary)
+                                        }
+                                    }
+                                }
                                 Text(
                                     text.ifEmpty { "(not transcribed yet)" },
                                     modifier = Modifier
