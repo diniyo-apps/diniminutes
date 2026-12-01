@@ -203,9 +203,29 @@ class Prefs(ctx: Context) {
     private fun get(k: String, d: String): String = sp.getString(k, d) ?: d
     private fun put(k: String, v: String) = sp.edit().putString(k, v).apply()
 
+    // The key is stored encrypted. An old plain key from earlier versions is moved on first read.
     var apiKey: String
-        get() = get("apiKey", "")
-        set(v) = put("apiKey", v)
+        get() {
+            val enc = get("apiKeyEnc", "")
+            if (enc.isNotEmpty()) return Secure.decrypt(enc) ?: ""
+            val plain = get("apiKey", "")
+            if (plain.isNotEmpty()) {
+                val e = Secure.encrypt(plain)
+                if (e != null) {
+                    sp.edit().putString("apiKeyEnc", e).remove("apiKey").apply()
+                }
+            }
+            return plain
+        }
+        set(v) {
+            if (v.isEmpty()) {
+                sp.edit().remove("apiKeyEnc").remove("apiKey").apply()
+                return
+            }
+            val e = Secure.encrypt(v)
+            if (e != null) sp.edit().putString("apiKeyEnc", e).remove("apiKey").apply()
+            else sp.edit().putString("apiKey", v).remove("apiKeyEnc").apply()
+        }
 
     var sttModel: String
         get() = get("sttModel", "openai/whisper-large-v3")

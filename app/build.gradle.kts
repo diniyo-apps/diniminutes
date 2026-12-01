@@ -12,8 +12,8 @@ android {
         applicationId = "com.diniyo.diniminutes"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "2.1"
+        versionCode = 7
+        versionName = "2.2"
     }
 
     // A fixed debug key, so every build is signed the same way and
@@ -52,6 +52,8 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.fragment:fragment:1.8.3")
+    implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.activity:activity-compose:1.9.2")
     implementation("androidx.core:core-ktx:1.13.1")

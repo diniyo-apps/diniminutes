@@ -5,14 +5,19 @@ package com.diniyo.diniminutes
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.ContextWrapper
+import android.view.WindowManager
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -107,9 +112,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.init(applicationContext)
@@ -495,6 +502,24 @@ fun NewScreen(go: (String) -> Unit) {
         else Toast.makeText(ctx, "The microphone permission is needed to record.", Toast.LENGTH_LONG).show()
     }
 
+    var importing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            importing = true
+            val name = title.trim().ifEmpty { "Imported recording" }
+            scope.launch {
+                val r = withContext(Dispatchers.IO) {
+                    Importer.import(ctx.applicationContext, uri, name, lang, minLang)
+                }
+                importing = false
+                val id = r.id
+                if (id != null) go("detail:$id")
+                else Toast.makeText(ctx, r.error ?: "Import failed.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     Scaffold(
         containerColor = cs.background,
         topBar = { AppTopBar("New meeting", onBack = { go("home") }) },
@@ -543,6 +568,25 @@ fun NewScreen(go: (String) -> Unit) {
                 Spacer(Modifier.width(10.dp))
                 Text("Start recording", fontWeight = FontWeight.SemiBold)
             }
+            OutlinedButton(
+                onClick = { picker.launch(arrayOf("audio/*")) },
+                enabled = !importing,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+            ) {
+                if (importing) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Importing")
+                } else {
+                    Text("Import an audio file (.m4a)")
+                }
+            }
+            Text(
+                "For a recording you already have, like a Samsung call recording. It uses the title and languages above.",
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
+            )
         }
     }
 }
@@ -987,6 +1031,12 @@ fun SettingsScreen(go: (String) -> Unit) {
     var diag by remember { mutableStateOf<List<DiagLine>>(emptyList()) }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    // Block screenshots and screen recording while Settings is open (the key may be visible here).
+    DisposableEffect(Unit) {
+        val w = ctx.findActivity()?.window
+        w?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { w?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
     val versionText = remember {
         try {
             val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
@@ -1034,7 +1084,12 @@ fun SettingsScreen(go: (String) -> Unit) {
                         label = { Text("OpenRouter API key") },
                         singleLine = true,
                         visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = { TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Hide" else "Show") } },
+                        trailingIcon = {
+                            TextButton(onClick = {
+                                if (showKey) showKey = false
+                                else askBiometric(ctx, "Show your API key") { showKey = true }
+                            }) { Text(if (showKey) "Hide" else "Show") }
+                        },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -1181,4 +1236,37 @@ object LocalHapticHolder {
         } catch (e: Exception) {
         }
     }
+}
+
+/** Finds the Activity behind a Compose context. */
+fun Context.findActivity(): Activity? {
+    var c: Context? = this
+    while (c is ContextWrapper) {
+        if (c is Activity) return c
+        c = c.baseContext
+    }
+    return null
+}
+
+/** Asks for fingerprint, face or screen lock, then calls onOk. If the phone has none, calls onOk straight away. */
+fun askBiometric(ctx: Context, title: String, onOk: () -> Unit) {
+    val act = ctx.findActivity() as? FragmentActivity
+    if (act == null) { onOk(); return }
+    val auth = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    val can = BiometricManager.from(act).canAuthenticate(auth)
+    if (can != BiometricManager.BIOMETRIC_SUCCESS) { onOk(); return }
+    val prompt = BiometricPrompt(
+        act,
+        ContextCompat.getMainExecutor(act),
+        object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                onOk()
+            }
+        },
+    )
+    val info = BiometricPrompt.PromptInfo.Builder()
+        .setTitle(title)
+        .setAllowedAuthenticators(auth)
+        .build()
+    prompt.authenticate(info)
 }
