@@ -12,8 +12,8 @@ android {
         applicationId = "com.diniyo.diniminutes"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "2.2"
+        versionCode = 8
+        versionName = "2.3"
     }
 
     // A fixed debug key, so every build is signed the same way and

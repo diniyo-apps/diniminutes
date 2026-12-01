@@ -1027,7 +1027,8 @@ fun SettingsScreen(go: (String) -> Unit) {
     val theme by ThemeState.mode.collectAsState()
     var verified by remember { mutableStateOf(prefs.keyVerified) }
     var testing by remember { mutableStateOf(false) }
-    var showKey by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(prefs.apiKey.isBlank()) }
+    var draft by remember { mutableStateOf("") }
     var diag by remember { mutableStateOf<List<DiagLine>>(emptyList()) }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -1078,21 +1079,57 @@ fun SettingsScreen(go: (String) -> Unit) {
                         else if (verified) Pill("Connected", OkGreen)
                         else Pill("Not tested", cs.tertiary)
                     }
-                    OutlinedTextField(
-                        value = key,
-                        onValueChange = { key = it; prefs.apiKey = it.trim(); prefs.keyVerified = false; verified = false; diag = emptyList() },
-                        label = { Text("OpenRouter API key") },
-                        singleLine = true,
-                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
+                    if (!editing) {
+                        AppCard(Modifier.fillMaxWidth(), container = cs.surfaceVariant.copy(alpha = 0.5f)) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("API key saved", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                                Text(maskKey(key), style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "The full key is never shown again. Find it at openrouter.ai/keys.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = {
+                                askBiometric(ctx, "Replace your API key") { editing = true; draft = "" }
+                            }) { Text("Replace key") }
                             TextButton(onClick = {
-                                if (showKey) showKey = false
-                                else askBiometric(ctx, "Show your API key") { showKey = true }
-                            }) { Text(if (showKey) "Hide" else "Show") }
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                                askBiometric(ctx, "Remove your API key") {
+                                    key = ""
+                                    prefs.apiKey = ""
+                                    prefs.keyVerified = false
+                                    verified = false
+                                    diag = emptyList()
+                                    editing = true
+                                    draft = ""
+                                }
+                            }) { Text("Remove") }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = draft,
+                            onValueChange = {
+                                draft = it
+                                key = it.trim()
+                                prefs.apiKey = key
+                                prefs.keyVerified = false
+                                verified = false
+                                diag = emptyList()
+                            },
+                            label = { Text("Paste your OpenRouter API key") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (draft.isNotBlank()) {
+                            Button(onClick = { editing = false; draft = "" }, shape = RoundedCornerShape(14.dp)) {
+                                Text("Save key")
+                            }
+                        }
+                    }
                     Button(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1270,3 +1307,7 @@ fun askBiometric(ctx: Context, title: String, onOk: () -> Unit) {
         .build()
     prompt.authenticate(info)
 }
+
+/** Shows only the start and end of a key, like sk-or-…a3f9. */
+fun maskKey(k: String): String =
+    if (k.length <= 12) "••••••••" else k.take(6) + "…" + k.takeLast(4)
